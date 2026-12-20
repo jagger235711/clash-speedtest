@@ -105,13 +105,13 @@ type serverTarget struct {
 }
 
 type SpeedTester struct {
-	config           *Config
-	blockedNodes     []string
-	blockedNodeCount int
-	serverMode       serverMode
-	serverBaseURL    string
-	downloadURL      string
-	mode             SpeedMode
+	config        *Config
+	configProxy   *configProxyResolver
+	httpClient    *http.Client // used to download configs, see newConfigHTTPClient
+	serverMode    serverMode
+	serverBaseURL string
+	downloadURL   string
+	mode          SpeedMode
 }
 
 func New(config *Config) (*SpeedTester, error) {
@@ -139,8 +139,11 @@ func New(config *Config) (*SpeedTester, error) {
 		mode = SpeedModeDownload
 	}
 	config.Mode = mode
+	configProxy := newConfigProxyResolver()
 	return &SpeedTester{
 		config:        config,
+		configProxy:   configProxy,
+		httpClient:    newConfigHTTPClient(configProxy),
 		serverMode:    target.mode,
 		serverBaseURL: target.baseURL,
 		downloadURL:   target.downloadURL,
