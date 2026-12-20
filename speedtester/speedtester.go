@@ -84,18 +84,110 @@ func (st *SpeedTester) fetchConfigUA() string {
 	return defaultFetchConfigUA()
 }
 
-func (st *SpeedTester) fetchHTTPConfig(targetURL string) ([]byte, error) {
+// fetchedConfig is the content of a config together with the response details
+// needed to explain why nothing could be parsed out of it.
+type fetchedConfig struct {
+	body        []byte
+	status      string // http status line, empty for local files
+	contentType string
+}
+
+// httpStatusError marks a config download rejected because of its http status,
+// as opposed to a network failure. The excerpt quotes the server's explanation.
+type httpStatusError struct {
+	url     string
+	code    int
+	status  string
+	excerpt string
+}
+
+func (e *httpStatusError) Error() string {
+	message := fmt.Sprintf("fetch %s failed: unexpected http status %s", e.url, e.status)
+	if e.excerpt != "" {
+		message += ", response: " + e.excerpt
+	}
+	return message
+}
+
+const (
+	// maxErrorExcerptBytes bounds how much of an error response is read and
+	// maxErrorExcerptRunes how much of it is quoted.
+	maxErrorExcerptBytes = 2048
+	maxErrorExcerptRunes = 200
+)
+
+var (
+	htmlTagRegexp     = regexp.MustCompile(`<[^>]*>`)
+	jsonUnicodeRegexp = regexp.MustCompile(`\\u[0-9a-fA-F]{4}`)
+)
+
+// errorExcerpt quotes the start of an error response so the server's own
+// explanation, often the only hint about what it dislikes, shows up in the
+// warning. Markup and layout are dropped to keep it readable on one line.
+func errorExcerpt(body []byte) string {
+	text := htmlTagRegexp.ReplaceAllString(string(body), " ")
+	text = jsonUnicodeRegexp.ReplaceAllStringFunc(text, func(escape string) string {
+		code, _ := strconv.ParseUint(escape[2:], 16, 32)
+		return string(rune(code))
+	})
+	text = strings.Join(strings.Fields(text), " ")
+	if runes := []rune(text); len(runes) > maxErrorExcerptRunes {
+		text = string(runes[:maxErrorExcerptRunes]) + "..."
+	}
+	return text
+}
+
+func (st *SpeedTester) fetchHTTPConfig(targetURL string) (*fetchedConfig, error) {
 	req, err := http.NewRequest(http.MethodGet, targetURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", st.fetchConfigUA())
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := st.httpClient.Do(req)
 	if err != nil {
-		return nil, err
+		if resp, err = st.fetchViaSystemProxy(req, err); err != nil {
+			return nil, err
+		}
 	}
 	defer resp.Body.Close()
-	return io.ReadAll(resp.Body)
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		excerpt, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorExcerptBytes))
+		return nil, &httpStatusError{
+			url:     targetURL,
+			code:    resp.StatusCode,
+			status:  resp.Status,
+			excerpt: errorExcerpt(excerpt),
+		}
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read response of %s failed: %w", targetURL, err)
+	}
+	return &fetchedConfig{
+		body:        body,
+		status:      resp.Status,
+		contentType: resp.Header.Get("Content-Type"),
+	}, nil
+}
+
+// fetchViaSystemProxy retries a failed download through the proxy the system
+// is configured with, as some urls are only reachable that way. It returns the
+// original failure when there is no such proxy, and both failures when the
+// proxy does not help either.
+func (st *SpeedTester) fetchViaSystemProxy(req *http.Request, directErr error) (*http.Response, error) {
+	proxyURL := st.configProxy.systemProxy(req.URL)
+	if proxyURL == nil {
+		return nil, directErr
+	}
+	log.Printf("direct download failed (%v), retrying through the system proxy %s", directErr, proxyURL.Host)
+
+	client := st.systemProxyClient(proxyURL)
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w (also tried through the system proxy %s: %v)", directErr, proxyURL.Host, err)
+	}
+	return resp, nil
 }
 
 type serverTarget struct {
@@ -205,11 +297,12 @@ func (st *SpeedTester) LoadProxies() (map[string]*CProxy, error) {
 		var body []byte
 		var err error
 		if strings.HasPrefix(configPath, "http") {
-			body, err = st.fetchHTTPConfig(strings.TrimSpace(configPath))
+			fetched, err := st.fetchHTTPConfig(strings.TrimSpace(configPath))
 			if err != nil {
 				log.Printf("failed to fetch config: %s", err)
 				continue
 			}
+			body = fetched.body
 		} else {
 			body, err = os.ReadFile(configPath)
 		}
@@ -252,11 +345,12 @@ func (st *SpeedTester) LoadProxies() (map[string]*CProxy, error) {
 				continue
 			}
 
-			body, err = st.fetchHTTPConfig(config["url"].(string))
+			fetched, err := st.fetchHTTPConfig(config["url"].(string))
 			if err != nil {
 				log.Printf("failed to fetch config: %s", err)
 				continue
 			}
+			body = fetched.body
 			pdRawCfg := &RawConfig{
 				Proxies: []map[string]any{},
 			}
