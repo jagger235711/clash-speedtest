@@ -51,7 +51,7 @@ var (
 	renameTemplate    = flag.String("rename-template", "", "name template for renaming (Go text/template). Placeholders: {{.Flag}}, {{.CountryCode}}, {{.Index}}, {{.Direction}}, {{.Speed}}, {{.SpeedUnit}}, {{.LatencyMs}}, {{.DownloadSpeedMBps}}, {{.UploadSpeedMBps}}. Empty = default format")
 	fastMode          = flag.Bool("fast", false, "fast mode (alias for --speed-mode fast)")
 	versionFlag       = flag.Bool("v", false, "show version information")
-	userAgent         = flag.String("ua", "", "User-Agent for fetching config from http(s) URL (default: mihomo kernel UA, e.g. mihomo/1.10.0)")
+	userAgent         = flag.String("ua", "", "User-Agent for fetching config from http(s) URL (default: the mihomo kernel one, clash.meta/<version>)")
 )
 
 func main() {
@@ -60,7 +60,7 @@ func main() {
 
 	// Handle version flag
 	if *versionFlag {
-		fmt.Printf("clash-speedtest version %s (commit %s)\n", version, commit)
+		fmt.Printf("clash-speedtest version %s (commit %s), mihomo v%s\n", version, commit, speedtester.MihomoVersion())
 		os.Exit(0)
 	}
 

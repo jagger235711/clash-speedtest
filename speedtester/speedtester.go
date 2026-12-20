@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -47,9 +48,33 @@ const (
 	serverModeDirectDownload
 )
 
-// defaultFetchConfigUA returns the default User-Agent (mihomo kernel format) when none is set.
+// MihomoVersion reports the version of the bundled mihomo core. The core's own
+// constant.Version is only a placeholder that its release build replaces, so
+// the version of the module linked into this binary is the reliable source.
+func MihomoVersion() string {
+	buildInfo, ok := debug.ReadBuildInfo()
+	if !ok {
+		return constant.Version
+	}
+	for _, dep := range buildInfo.Deps {
+		if dep.Path != "github.com/metacubex/mihomo" {
+			continue
+		}
+		if dep.Replace != nil {
+			dep = dep.Replace
+		}
+		return strings.TrimPrefix(dep.Version, "v")
+	}
+	return constant.Version
+}
+
+// defaultFetchConfigUA returns the User-Agent the mihomo kernel itself sends
+// when it downloads a config, "clash.meta/" followed by its version (see the
+// default of global-ua in the kernel). Subscription servers pick the format,
+// and some the compatible nodes, from the client identity in it, so an
+// identity of this tool's own invention gets rejected.
 func defaultFetchConfigUA() string {
-	return constant.MihomoName + "/" + constant.Version
+	return "clash.meta/" + MihomoVersion()
 }
 
 func (st *SpeedTester) fetchConfigUA() string {
@@ -215,7 +240,7 @@ func (st *SpeedTester) LoadProxies() (map[string]*CProxy, error) {
 			if name == provider.ReservedName {
 				return nil, fmt.Errorf("can not defined a provider called `%s`", provider.ReservedName)
 			}
-			pd, err := provider.ParseProxyProvider(name, config)
+			pd, err := provider.ParseProxyProvider(name, config, nil)
 			if err != nil {
 				return nil, fmt.Errorf("parse proxy provider %s error: %w", name, err)
 			}
