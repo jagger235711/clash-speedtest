@@ -1,10 +1,14 @@
 version: 2
 before:
   hooks:
-    - go mod tidy
     - go generate ./...
 builds:
-  - env:
+  - ignore:
+      - goos: darwin
+        goarch: '386'
+      - goos: darwin
+        goarch: arm
+    env:
       - CGO_ENABLED=0
     flags:
       - -tags=with_gvisor
