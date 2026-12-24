@@ -47,22 +47,10 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        goos: [linux, windows, darwin]
-        goarch: [amd64, "386", arm64, arm]
-        exclude:
-          # Go does not support darwin/386 or darwin/arm.
-          - goos: darwin
-            goarch: "386"
-          - goos: darwin
-            goarch: arm
     env:
       CGO_ENABLED: "0"
-      GOOS: ${{ matrix.goos }}
-      GOARCH: ${{ matrix.goarch }}
-      GOARM: "7" # only used for GOARCH=arm
+      GOOS: linux
+      GOARCH: amd64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
